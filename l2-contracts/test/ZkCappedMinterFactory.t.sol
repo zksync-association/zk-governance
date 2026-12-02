@@ -7,6 +7,7 @@ import {ZkCappedMinter} from "src/ZkCappedMinter.sol";
 import {IMintableAndDelegatable} from "src/interfaces/IMintableAndDelegatable.sol";
 
 import {stdJson} from "forge-std/StdJson.sol";
+import {HashIsNonZero} from "era-contracts/system-contracts/contracts/SystemContractErrors.sol";
 
 /// @dev Error emitted by the ZKsync CREATE2 deployer when a contract is already deployed at the target address.
 error HashIsNonZero(bytes32);
