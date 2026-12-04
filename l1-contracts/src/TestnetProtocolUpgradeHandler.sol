@@ -22,9 +22,9 @@ contract TestnetProtocolUpgradeHandler is ProtocolUpgradeHandler {
     return 0 days;
   }
 
-  /// @notice Initializes the contract with the address of L2 voting governor and the addresses of the protocol
+  /// @notice Initializes the contract with the address of the L1 Protocol Governor and the addresses of the protocol
   /// contracts.
-  /// @param _l2ProtocolGovernor The address of the L2 voting governor contract for protocol upgrades.
+  /// @param _l1ProtocolGovernor The address that starts protocol upgrades: the L1 Protocol Timelock.
   /// @param _eraChainTypeManager The address of the Era chain type manager.
   /// @param _zksyncOSChainTypeManager The address of the ZKsync OS chain type manager.
   /// @param _bridgeHub The address of the bridgehub.
@@ -32,28 +32,25 @@ contract TestnetProtocolUpgradeHandler is ProtocolUpgradeHandler {
   /// @param _l1AssetRouter The address of the L1 asset router.
   /// @param _l1NativeTokenVault The address of the L1 native token vault.
   /// @param _chainAssetHandler The address of the L1 chain asset handler.
-  /// @param _eraChainId The chain ID of ZKsync Era.
   constructor(
-    address _l2ProtocolGovernor,
+    address _l1ProtocolGovernor,
     IChainTypeManager _eraChainTypeManager,
     IChainTypeManager _zksyncOSChainTypeManager,
     IBridgeHub _bridgeHub,
     IPausable _l1Nullifier,
     IPausable _l1AssetRouter,
     IPausable _l1NativeTokenVault,
-    IChainAssetHandler _chainAssetHandler,
-    uint256 _eraChainId
+    IChainAssetHandler _chainAssetHandler
   )
     ProtocolUpgradeHandler(
-      _l2ProtocolGovernor,
+      _l1ProtocolGovernor,
       _eraChainTypeManager,
       _zksyncOSChainTypeManager,
       _bridgeHub,
       _l1Nullifier,
       _l1AssetRouter,
       _l1NativeTokenVault,
-      _chainAssetHandler,
-      _eraChainId
+      _chainAssetHandler
     )
   {}
 }

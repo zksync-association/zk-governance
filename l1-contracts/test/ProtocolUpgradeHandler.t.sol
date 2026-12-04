@@ -18,20 +18,16 @@ import {TransparentUpgradeableProxy} from "@openzeppelin/contracts/proxy/transpa
 import {IChainTypeManager} from "../src/interfaces/IChainTypeManager.sol";
 import {IBridgeHub} from "../src/interfaces/IBridgeHub.sol";
 
-struct ZkSyncProofData {
-  uint256 _l2BatchNumber;
-  uint256 _l2MessageIndex;
-  uint16 _l2TxNumberInBatch;
-  bytes32[] _proof;
-}
-
 contract TestProtocolUpgradeHandler is Test {
   using stdStorage for StdStorage;
+
+  /// @dev EIP-1967 admin slot: `bytes32(uint256(keccak256("eip1967.proxy.admin")) - 1)`.
+  bytes32 constant PROXY_ADMIN_SLOT = 0xb53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6a717850b5d6103;
 
   address securityCouncil;
   address zkFoundation;
   address emergencyUpgradeBoard;
-  address l2ProtocolGovernor;
+  address l1ProtocolGovernor;
   IChainTypeManager chainTypeManager;
   IChainTypeManager zksyncOSChainTypeManager;
   IBridgeHub bridgeHub;
@@ -42,30 +38,6 @@ contract TestProtocolUpgradeHandler is Test {
   ProtocolUpgradeHandler handler;
   MockChainAssetHandler chainAssetHandler;
   uint256[] chainIds;
-
-  function _createProofData(IProtocolUpgradeHandler.UpgradeProposal memory _proposal, bool _isCorrect)
-    internal
-    returns (ZkSyncProofData memory)
-  {
-    uint256 batchNumber = 100;
-    uint256 index = 0;
-    uint16 txNumberInBatch = _isCorrect ? 10 : 11;
-    bytes32[] memory proof = new bytes32[](11);
-    bytes memory upgradeMessage = abi.encode(_proposal);
-
-    IBridgeHub.L2Message memory l2ToL1Message =
-      IBridgeHub.L2Message({txNumberInBatch: txNumberInBatch, sender: l2ProtocolGovernor, data: upgradeMessage});
-
-    vm.mockCall(
-      address(bridgeHub),
-      abi.encodeWithSelector(
-        IBridgeHub.proveL2MessageInclusion.selector, chainIds[1], batchNumber, index, l2ToL1Message, proof
-      ),
-      abi.encode(_isCorrect)
-    );
-
-    return ZkSyncProofData(batchNumber, index, txNumberInBatch, proof);
-  }
 
   function _resetUpgradeCycle() internal {
     stdstore.target(address(handler)).sig("protocolFrozenUntil()").checked_write(uint256(0));
@@ -100,14 +72,8 @@ contract TestProtocolUpgradeHandler is Test {
 
   function _startUpgrade(IProtocolUpgradeHandler.UpgradeProposal memory proposal) internal returns (bytes32 id) {
     id = keccak256(abi.encode(proposal));
-    ZkSyncProofData memory correctProofData = _createProofData(proposal, true);
-    handler.startUpgrade(
-      correctProofData._l2BatchNumber,
-      correctProofData._l2MessageIndex,
-      correctProofData._l2TxNumberInBatch,
-      correctProofData._proof,
-      proposal
-    );
+    vm.prank(l1ProtocolGovernor);
+    handler.startUpgrade(proposal);
   }
 
   function _approveBySecurityCouncil(bytes32 _id) internal {
@@ -162,7 +128,7 @@ contract TestProtocolUpgradeHandler is Test {
     securityCouncil = makeAddr("securityCouncil");
     zkFoundation = makeAddr("zkFoundation");
     emergencyUpgradeBoard = makeAddr("emergencyUpgradeBoard");
-    l2ProtocolGovernor = makeAddr("l2ProtocolGovernor");
+    l1ProtocolGovernor = makeAddr("l1ProtocolGovernor");
 
     uint256[] memory eraChainIds = new uint256[](2);
     eraChainIds[0] = chainIds[1];
@@ -188,14 +154,13 @@ contract TestProtocolUpgradeHandler is Test {
       securityCouncil,
       zkFoundation,
       emergencyUpgradeBoard,
-      l2ProtocolGovernor,
+      l1ProtocolGovernor,
       chainTypeManager,
       zksyncOSChainTypeManager,
       bridgeHub,
       l1Nullifier,
       l1AssetRouter,
-      l1NativeTokenVault,
-      chainIds[1]
+      l1NativeTokenVault
     );
   }
 
@@ -203,25 +168,23 @@ contract TestProtocolUpgradeHandler is Test {
     address securityCouncil,
     address zkFoundation,
     address emergencyUpgradeBoard,
-    address l2ProtocolGovernor,
+    address l1ProtocolGovernor,
     IChainTypeManager chainTypeManager,
     IChainTypeManager zksyncOSChainTypeManager,
     IBridgeHub bridgeHub,
     IPausable l1Nullifier,
     IPausable l1AssetRouter,
-    IPausable l1NativeTokenVault,
-    uint256 eraChainId
+    IPausable l1NativeTokenVault
   ) internal returns (ProtocolUpgradeHandler handler) {
     ProtocolUpgradeHandler impl = new ProtocolUpgradeHandler(
-      l2ProtocolGovernor,
+      l1ProtocolGovernor,
       chainTypeManager,
       zksyncOSChainTypeManager,
       bridgeHub,
       l1Nullifier,
       l1AssetRouter,
       l1NativeTokenVault,
-      chainAssetHandler,
-      eraChainId
+      chainAssetHandler
     );
 
     TransparentUpgradeableProxy proxy = new TransparentUpgradeableProxy(
@@ -245,19 +208,18 @@ contract TestProtocolUpgradeHandler is Test {
       securityCouncil,
       zkFoundation,
       emergencyUpgradeBoard,
-      l2ProtocolGovernor,
+      l1ProtocolGovernor,
       chainTypeManager,
       zksyncOSChainTypeManager,
       bridgeHub,
       l1Nullifier,
       l1AssetRouter,
-      l1NativeTokenVault,
-      chainIds[1]
+      l1NativeTokenVault
     );
     assertEq(testHandler.securityCouncil(), securityCouncil);
     assertEq(testHandler.zkFoundation(), zkFoundation);
     assertEq(testHandler.emergencyUpgradeBoard(), emergencyUpgradeBoard);
-    assertEq(testHandler.L2_PROTOCOL_GOVERNOR(), l2ProtocolGovernor);
+    assertEq(testHandler.L1_PROTOCOL_GOVERNOR(), l1ProtocolGovernor);
     assertEq(address(testHandler.ERA_CHAIN_TYPE_MANAGER()), address(chainTypeManager));
     assertEq(address(testHandler.CHAIN_TYPE_MANAGER()), address(chainTypeManager));
     assertEq(address(testHandler.ZKSYNC_OS_CHAIN_TYPE_MANAGER()), address(zksyncOSChainTypeManager));
@@ -265,52 +227,72 @@ contract TestProtocolUpgradeHandler is Test {
     assertEq(address(testHandler.L1_NULLIFIER()), address(l1Nullifier));
     assertEq(address(testHandler.L1_ASSET_ROUTER()), address(l1AssetRouter));
     assertEq(address(testHandler.L1_NATIVE_TOKEN_VAULT()), address(l1NativeTokenVault));
-    assertEq(testHandler.ERA_CHAIN_ID(), chainIds[1]);
+    assertEq(address(testHandler.CHAIN_ASSET_HANDLER()), address(chainAssetHandler));
   }
 
-  function test_StateUpgradeIncorrectProof() public {
+  function test_RevertWhen_ZeroL1ProtocolGovernor() public {
+    vm.expectRevert("L1 Protocol Governor can't be zero address");
+    new ProtocolUpgradeHandler(
+      address(0),
+      chainTypeManager,
+      zksyncOSChainTypeManager,
+      bridgeHub,
+      l1Nullifier,
+      l1AssetRouter,
+      l1NativeTokenVault,
+      chainAssetHandler
+    );
+  }
+
+  function testFuzz_RevertWhen_StartUpgradeNotL1ProtocolGovernor(address _caller) public {
+    // The proxy admin can't call the implementation at all, so it is excluded.
+    address proxyAdmin = address(uint160(uint256(vm.load(address(handler), PROXY_ADMIN_SLOT))));
+    vm.assume(_caller != l1ProtocolGovernor && _caller != proxyAdmin);
     IProtocolUpgradeHandler.UpgradeProposal memory proposal = _emptyProposal(bytes32("1"));
-    ZkSyncProofData memory incorrectProofData = _createProofData(proposal, false);
-    vm.expectRevert("Failed to check upgrade proposal initiation");
-    handler.startUpgrade(
-      incorrectProofData._l2BatchNumber,
-      incorrectProofData._l2MessageIndex,
-      incorrectProofData._l2TxNumberInBatch,
-      incorrectProofData._proof,
+    vm.expectRevert("Only L1 Protocol Governor is allowed to call this function");
+    vm.prank(_caller);
+    handler.startUpgrade(proposal);
+  }
+
+  function test_RevertWhen_StartUpgradeWithL2MessageProof() public {
+    // The L2 -> L1 message entrypoint was removed: the old selector hits no function and the proxy has no fallback.
+    IProtocolUpgradeHandler.UpgradeProposal memory proposal = _emptyProposal(bytes32("1"));
+    bytes memory legacyCall = abi.encodeWithSignature(
+      "startUpgrade(uint256,uint256,uint16,bytes32[],((address,uint256,bytes)[],address,bytes32))",
+      uint256(100),
+      uint256(0),
+      uint16(10),
+      new bytes32[](11),
       proposal
     );
+    vm.prank(l1ProtocolGovernor);
+    (bool success,) = address(handler).call(legacyCall);
+    assertFalse(success);
+    assertEq(
+      uint8(handler.upgradeState(keccak256(abi.encode(proposal)))), uint8(IProtocolUpgradeHandler.UpgradeState.None)
+    );
+  }
+
+  function test_RevertWhen_StartUpgradeExecutorIsEmergencyUpgradeBoard() public {
+    IProtocolUpgradeHandler.UpgradeProposal memory proposal = _emptyProposal(bytes32("1"));
+    proposal.executor = emergencyUpgradeBoard;
+    vm.expectRevert("Emergency Upgrade Board can't execute usual upgrade");
+    vm.prank(l1ProtocolGovernor);
+    handler.startUpgrade(proposal);
   }
 
   function test_StartUpgradeCantReuseProposal() public {
     IProtocolUpgradeHandler.UpgradeProposal memory proposal = _emptyProposal(bytes32("2"));
-    ZkSyncProofData memory correctProofData = _createProofData(proposal, true);
 
-    handler.startUpgrade(
-      correctProofData._l2BatchNumber,
-      correctProofData._l2MessageIndex,
-      correctProofData._l2TxNumberInBatch,
-      correctProofData._proof,
-      proposal
-    );
+    vm.prank(l1ProtocolGovernor);
+    handler.startUpgrade(proposal);
 
     vm.expectRevert("Upgrade with this id already exists");
-    handler.startUpgrade(
-      correctProofData._l2BatchNumber,
-      correctProofData._l2MessageIndex,
-      correctProofData._l2TxNumberInBatch,
-      correctProofData._proof,
-      proposal
-    );
+    vm.prank(l1ProtocolGovernor);
+    handler.startUpgrade(proposal);
   }
 
   function test_StartUpgrade() public {
-    // It is assumed that ZKsync Era has completely correctly implemented message proving, i.e. we will consider
-    // two cases:
-    // - proof is correct
-    // - proof is not correct
-    //
-    // But we will not go deeper into the content of the structure of the proof itself.
-
     IProtocolUpgradeHandler.UpgradeProposal memory proposal = _emptyProposal(bytes32("3"));
     bytes32 id = keccak256(abi.encode(proposal));
     IProtocolUpgradeHandler.UpgradeStatus memory expectedStatus = IProtocolUpgradeHandler.UpgradeStatus({
@@ -321,19 +303,23 @@ contract TestProtocolUpgradeHandler is Test {
       executed: false
     });
 
-    ZkSyncProofData memory correctProofData = _createProofData(proposal, true);
-
-    // Now, let's successfully start the upgrade
     vm.expectEmit(true, false, false, true);
     emit IProtocolUpgradeHandler.UpgradeStarted(id, proposal);
-    handler.startUpgrade(
-      correctProofData._l2BatchNumber,
-      correctProofData._l2MessageIndex,
-      correctProofData._l2TxNumberInBatch,
-      correctProofData._proof,
-      proposal
-    );
+    vm.prank(l1ProtocolGovernor);
+    handler.startUpgrade(proposal);
 
+    (
+      uint48 creationTimestamp,
+      uint48 securityCouncilApprovalTimestamp,
+      bool zkFoundationApproval,
+      bool zkFoundationExtendedLegalVeto,
+      bool executed
+    ) = handler.upgradeStatus(id);
+    assertEq(creationTimestamp, expectedStatus.creationTimestamp);
+    assertEq(securityCouncilApprovalTimestamp, expectedStatus.securityCouncilApprovalTimestamp);
+    assertEq(zkFoundationApproval, expectedStatus.zkFoundationApproval);
+    assertEq(zkFoundationExtendedLegalVeto, expectedStatus.zkFoundationExtendedLegalVeto);
+    assertEq(executed, expectedStatus.executed);
     assertEq(uint8(handler.upgradeState(id)), uint8(IProtocolUpgradeHandler.UpgradeState.LegalVetoPeriod));
   }
 

@@ -24,7 +24,7 @@ struct SCRedeployedContracts {
 /// to update its references.
 ///
 /// The new EmergencyUpgradeBoard checks only Security Council and ZK Foundation signatures, so the
-/// script requires a handler the Guardians are already removed from (see RemoveGuardians). Before
+/// script requires a handler the Guardians are already removed from (the Guardians removal, ZIP-19). Before
 /// that, the handler still relies on the Guardians for standard upgrades, and rotating the Security
 /// Council would make a pending removal proposal revert at its Security Council check.
 contract RedeploySecurityCouncil is Script {

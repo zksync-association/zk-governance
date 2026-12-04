@@ -13,11 +13,11 @@ import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Ini
 /// @author Matter Labs
 /// @custom:security-contact security@matterlabs.dev
 /// @dev The contract that holds ownership of all ZKsync contracts (L1 and L2). It is responsible
-/// for handling ZKsync protocol upgrades proposed by L2 Token Assembly and executing it.
+/// for handling ZKsync protocol upgrades proposed by the L1 protocol governance and executing it.
 ///
 /// The upgrade process follows these key stages:
-/// 1. Proposal: Token holders on L2 propose the protocol upgrades and send the L2 -> L1 message
-///    that this contract reads and starts the upgrade process.
+/// 1. Proposal: A protocol upgrade that passed the L1 protocol governance is submitted to this contract by the
+///    L1 Protocol Governor, which starts the upgrade process.
 /// 2. Legal veto: During this period, the ZK Foundation can veto the upgrade **offchain**. The default legal period
 ///    review takes 3 days but can be extended by the ZK Foundation onchain for 7 days in total.
 /// 3. Approval: Requires approval from either the ZK Foundation or the Security Council. The Security Council can
@@ -63,10 +63,9 @@ contract ProtocolUpgradeHandler is IProtocolUpgradeHandler, Initializable {
   /// This freeze window is needed for the Security Council to perform emergency protocol upgrade.
   uint256 internal constant HARD_FREEZE_PERIOD = 7 days;
 
-  /// @dev Address of the L2 Protocol Governor contract.
-  /// This address is used to interface with governance actions initiated on Layer 2,
-  /// specifically for proposing and approving protocol upgrades.
-  address public immutable L2_PROTOCOL_GOVERNOR;
+  /// @dev Address of the L1 Protocol Governor, the only address that can start an upgrade.
+  /// This is the timelock that executes the protocol upgrade proposals that passed the L1 protocol governance.
+  address public immutable L1_PROTOCOL_GOVERNOR;
 
   /// @dev Era CTM responsible for creating new ZK Chains and changing parameters in existing ones.
   IChainTypeManager public immutable ERA_CHAIN_TYPE_MANAGER;
@@ -89,9 +88,6 @@ contract ProtocolUpgradeHandler is IProtocolUpgradeHandler, Initializable {
   /// @dev Chain asset handler contract for migration pausing/unpausing.
   IChainAssetHandler public immutable CHAIN_ASSET_HANDLER;
 
-  /// @dev Chain ID of the Era chain.
-  uint256 public immutable ERA_CHAIN_ID;
-
   /// @notice The address of the Security Council.
   address public securityCouncil;
 
@@ -110,8 +106,9 @@ contract ProtocolUpgradeHandler is IProtocolUpgradeHandler, Initializable {
   /// @notice Stores the timestamp until which the protocol remains frozen.
   uint256 public protocolFrozenUntil;
 
-  /// @notice Initializes the contract with the address of L2 voting governor and the addresses of the protocol
-  /// contracts. @param _l2ProtocolGovernor The address of the L2 voting governor contract for protocol upgrades.
+  /// @notice Initializes the contract with the address of the L1 Protocol Governor and the addresses of the protocol
+  /// contracts.
+  /// @param _l1ProtocolGovernor The address that starts protocol upgrades: the L1 Protocol Timelock.
   /// @param _eraChainTypeManager The address of the Era chain type manager.
   /// @param _zksyncOSChainTypeManager The address of the ZKsync OS chain type manager.
   /// @param _bridgeHub The address of the bridgehub.
@@ -119,24 +116,23 @@ contract ProtocolUpgradeHandler is IProtocolUpgradeHandler, Initializable {
   /// @param _l1AssetRouter The address of the L1 asset router.
   /// @param _l1NativeTokenVault The address of the L1 native token vault.
   /// @param _chainAssetHandler The address of the L1 chain asset handler.
-  /// @param _eraChainId Chain ID corresponding to ZKsync Era
   constructor(
-    address _l2ProtocolGovernor,
+    address _l1ProtocolGovernor,
     IChainTypeManager _eraChainTypeManager,
     IChainTypeManager _zksyncOSChainTypeManager,
     IBridgeHub _bridgeHub,
     IPausable _l1Nullifier,
     IPausable _l1AssetRouter,
     IPausable _l1NativeTokenVault,
-    IChainAssetHandler _chainAssetHandler,
-    uint256 _eraChainId
+    IChainAssetHandler _chainAssetHandler
   ) {
     _disableInitializers();
 
     // Soft configuration check for contracts that inherit this contract.
     assert(STANDARD_LEGAL_VETO_PERIOD() <= EXTENDED_LEGAL_VETO_PERIOD);
+    require(_l1ProtocolGovernor != address(0), "L1 Protocol Governor can't be zero address");
 
-    L2_PROTOCOL_GOVERNOR = _l2ProtocolGovernor;
+    L1_PROTOCOL_GOVERNOR = _l1ProtocolGovernor;
     ERA_CHAIN_TYPE_MANAGER = _eraChainTypeManager;
     ZKSYNC_OS_CHAIN_TYPE_MANAGER = _zksyncOSChainTypeManager;
     BRIDGE_HUB = _bridgeHub;
@@ -144,7 +140,6 @@ contract ProtocolUpgradeHandler is IProtocolUpgradeHandler, Initializable {
     L1_ASSET_ROUTER = _l1AssetRouter;
     L1_NATIVE_TOKEN_VAULT = _l1NativeTokenVault;
     CHAIN_ASSET_HANDLER = _chainAssetHandler;
-    ERA_CHAIN_ID = _eraChainId;
   }
 
   /// @dev Legacy getter for deployments that still read the previous ProtocolUpgradeHandler.
@@ -159,6 +154,12 @@ contract ProtocolUpgradeHandler is IProtocolUpgradeHandler, Initializable {
   /// @notice Checks that the message sender is contract itself.
   modifier onlySelf() {
     require(msg.sender == address(this), "Only upgrade handler contract itself is allowed to call this function");
+    _;
+  }
+
+  /// @notice Checks that the message sender is the L1 Protocol Governor.
+  modifier onlyL1ProtocolGovernor() {
+    require(msg.sender == L1_PROTOCOL_GOVERNOR, "Only L1 Protocol Governor is allowed to call this function");
     _;
   }
 
@@ -234,29 +235,14 @@ contract ProtocolUpgradeHandler is IProtocolUpgradeHandler, Initializable {
                           UPGRADE PROCESS
   //////////////////////////////////////////////////////////////*/
 
-  /// @notice Initiates the upgrade process by verifying an L2 voting decision.
-  /// @dev This function decodes and validates an upgrade proposal message from L2, setting the initial state for the
-  /// upgrade process. @param _l2BatchNumber The batch number of the L2 transaction containing the upgrade proposal.
-  /// @param _l2MessageIndex The index of the message within the L2 batch.
-  /// @param _l2TxNumberInBatch The transaction number of the upgrade proposal in the L2 batch.
-  /// @param _proof Merkle proof verifying the inclusion of the upgrade message in the L2 batch.
+  /// @notice Initiates the upgrade process for a proposal that passed the L1 protocol governance.
+  /// @dev Sets the initial state for the upgrade process. The upgrade ID is the same as before the switch to the L1
+  /// protocol governance: `keccak256(abi.encode(_proposal))`.
   /// @param _proposal The upgrade proposal details including proposed actions and the executor address.
-  function startUpgrade(
-    uint256 _l2BatchNumber,
-    uint256 _l2MessageIndex,
-    uint16 _l2TxNumberInBatch,
-    bytes32[] calldata _proof,
-    UpgradeProposal calldata _proposal
-  ) external {
-    bytes memory upgradeMessage = abi.encode(_proposal);
-    IBridgeHub.L2Message memory l2ToL1Message =
-      IBridgeHub.L2Message({txNumberInBatch: _l2TxNumberInBatch, sender: L2_PROTOCOL_GOVERNOR, data: upgradeMessage});
-    bool success =
-      BRIDGE_HUB.proveL2MessageInclusion(ERA_CHAIN_ID, _l2BatchNumber, _l2MessageIndex, l2ToL1Message, _proof);
-    require(success, "Failed to check upgrade proposal initiation");
+  function startUpgrade(UpgradeProposal calldata _proposal) external onlyL1ProtocolGovernor {
     require(_proposal.executor != emergencyUpgradeBoard, "Emergency Upgrade Board can't execute usual upgrade");
 
-    bytes32 id = keccak256(upgradeMessage);
+    bytes32 id = keccak256(abi.encode(_proposal));
     UpgradeState upgState = upgradeState(id);
     require(upgState == UpgradeState.None, "Upgrade with this id already exists");
 

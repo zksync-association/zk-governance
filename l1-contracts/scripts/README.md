@@ -7,10 +7,9 @@ The Security Council members are copied from the current Security Council, which
 ```bash
 PRIVATE_KEY= # Deployer
 CREATE3_FACTORY=0x9fBB3DF7C40Da2e5A0dE984fFE2CCB7C47cd0ABf
-L2_PROTOCOL_GOVERNOR=0x085b8B6407f150D62adB1EF926F7f304600ec714
+L1_PROTOCOL_GOVERNOR= # L1 Protocol Timelock
 ZKSYNC_OS_CHAIN_TYPE_MANAGER=
-PUH_PROXY_MAINNET=0xE30Dca3047B37dc7d88849dE4A4Dc07937ad5Ab3 
-ERA_CHAIN_ID=324
+PUH_PROXY_MAINNET=0xE30Dca3047B37dc7d88849dE4A4Dc07937ad5Ab3
 ```
 
 `TestnetRedeploy.s.sol` (deploys `TestnetProtocolUpgradeHandler`). The values are Stage's (Sepolia, Era chain 270), the
@@ -20,53 +19,48 @@ Bridgehub.
 ```bash
 PRIVATE_KEY= # Deployer
 CREATE3_FACTORY=0x9fBB3DF7C40Da2e5A0dE984fFE2CCB7C47cd0ABf
-L2_PROTOCOL_GOVERNOR=0x504d39a2DE2ff99A2Da8D95e6ef811Bd9b107968
+L1_PROTOCOL_GOVERNOR= # Stage L1 Protocol Timelock
 ZKSYNC_OS_CHAIN_TYPE_MANAGER=0x73Bee414c6e006525F3CcEedf6d8004C0370502e
 PUH_PROXY_TESTNET=0x8f08627524aeD610192132A425D6b9C32a1727EF
-ERA_CHAIN_ID=270
 ```
-## Guardians removal
+## Switch to the L1 protocol governance
 
-`MainnetRemoveGuardians.s.sol` / `StageRemoveGuardians.s.sol` deploy (via CREATE2) the new
-`ProtocolUpgradeHandler` implementation (the role previously held by the Guardians belongs to the
-ZK Foundation), the two-party `EmergencyUpgradeBoard` (Security Council + ZK Foundation) and the
-`ProtocolUpgradeHandlerStateCheck` helper, and print the `Call[]` of the protocol upgrade (ZIP) that
-removes the Guardians from L1:
+Until the switch, a protocol upgrade starts from an L2 -> L1 message of the L2 Protocol Timelock
+(`0x085b8B6407f150D62adB1EF926F7f304600ec714` on Era), proven in `startUpgrade`. After it, only the L1 Protocol Governor
+(the L1 Protocol Timelock, which executes the proposals of the L1 Veto Governor) can call
+`startUpgrade(UpgradeProposal)`. The rest of the upgrade flow (legal veto, approvals, delay, execution, emergency
+upgrades, freezes) doesn't change.
 
-1. `ProtocolUpgradeHandlerStateCheck.checkRoles(...)`: reverts unless the handler still holds the
-   Security Council and Emergency Upgrade Board the proposal was built against (the ones installed by
-   v31). v31 re-initializes the handler, so the removal must only execute after it; a reverted
-   execution can be retried later.
-2. `ProxyAdmin.upgradeAndCall(handler, newImplementation, "")`: no re-initialization, the proxy is
-   already initialized by v31 at the version of `initialize`.
-3. `ProtocolUpgradeHandler.updateZkFoundation(zkFoundationSafe)`: the legal veto extension and the
-   upgrade approval move to the ZK Foundation Safe of the current board.
-4. `ProtocolUpgradeHandler.updateEmergencyUpgradeBoard(newBoard)`.
+`MainnetSwitchToL1Governance.s.sol` / `StageSwitchToL1Governance.s.sol` deploy (via CREATE2) the new
+`ProtocolUpgradeHandler` implementation and the `ProtocolUpgradeHandlerStateCheck` helper (already deployed on mainnet
+with the default salt), and print the `Call[]` of the protocol upgrade (ZIP) that performs the switch:
 
-The only input is the handler proxy. The proxy admin, the implementation whose immutables are copied,
-the roles and the ZK Foundation Safe are read from it, so the script runs once v31 is executed and
-reverts before (and after the removal). Stage uses `TestnetProtocolUpgradeHandler`, like v31 does.
+1. `ProtocolUpgradeHandlerStateCheck.checkRoles(...)`: reverts unless the handler still holds the Security Council and
+   Emergency Upgrade Board the proposal was built against. A reverted execution can be retried later.
+2. `ProxyAdmin.upgradeAndCall(handler, newImplementation, "")`: no re-initialization, the roles don't change.
+
+The ZIP is the last one that goes through the L2 protocol governance: its action is `L1Messenger.sendToL1(proposal)`.
+Every other immutable of the new implementation is copied from the current one, so the inputs are the handler proxy
+and the L1 Protocol Governor. The script reverts if the handler already starts upgrades from L1 or the L1 Protocol
+Governor has no code.
 
 ```bash
+L1_PROTOCOL_GOVERNOR= # The L1 Protocol Timelock
 CREATE2_FACTORY= # Optional, defaults to 0x4e59b44847b379578588920cA78FbF26c0B4956C
 CREATE2_SALT= # Optional, defaults to bytes32(0)
-DEPLOY_OUTPUT_TOML= # Optional, e.g. ./script-out/remove-guardians.toml
-forge script scripts/MainnetRemoveGuardians.s.sol:MainnetRemoveGuardians --rpc-url $MAINNET_RPC --broadcast <signer>
+DEPLOY_OUTPUT_TOML= # Optional, e.g. ./script-out/switch-to-l1-governance.toml
+forge script scripts/MainnetSwitchToL1Governance.s.sol:MainnetSwitchToL1Governance --rpc-url $MAINNET_RPC --broadcast <signer>
 ```
 
-The fork test replays the v31 handler upgrade, runs the script against it and passes the generated
-proposal through the `ProtocolUpgradeHandler` state machine. Mainnet executed the removal at block 26455823,
-so pin the fork to the block before it to reproduce the script output:
+The fork test runs the script with a `TimelockController` standing in for the L1 Protocol Timelock, passes the
+generated proposal through the current `ProtocolUpgradeHandler` state machine and then starts, approves and executes an
+upgrade from L1:
 
 ```bash
-forge test --match-contract RemoveGuardiansForkTest --fork-url $MAINNET_RPC --fork-block-number 26455822
+forge test --match-contract SwitchToL1GovernanceForkTest --fork-url $MAINNET_RPC
 ```
 
-Without `--fork-url` the mainnet fork suites are reported as skipped. On a fork that already includes the removal,
-`RemoveGuardiansForkTest` only runs the Security Council redeploy tests, and the tests that need a fork predating v31
-are skipped once mainnet runs v31.
-
-The L2 side (the veto seats of the `ZkTokenGovernor` and `ZkGovOpsGovernor`) is handled by
-`l2-contracts/script/RedeployZkTokenGovernor.ts` and `l2-contracts/script/RedeployZkGovOpsGovernor.ts`,
-which redeploy the governors with the ZK Foundation Safe on Era as `VETO_GUARDIAN` and print the timelock
-role migration to propose on the current governors (TPP and GAP respectively).
+Without `--fork-url` the mainnet fork suites are reported as skipped. `RedeploySecurityCouncilForkTest` covers the
+Security Council redeploy on a fork that includes the Guardians removal (ZIP-19, mainnet block 26455823). The Guardians
+removal scripts and their fork test are at
+[`24db0b5`](https://github.com/zksync-association/zk-governance/tree/24db0b5/l1-contracts/scripts).
