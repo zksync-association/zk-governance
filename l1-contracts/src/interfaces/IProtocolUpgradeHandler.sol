@@ -72,13 +72,7 @@ interface IProtocolUpgradeHandler {
     AfterHardFreeze
   }
 
-  function startUpgrade(
-    uint256 _l2BatchNumber,
-    uint256 _l2MessageIndex,
-    uint16 _l2TxNumberInBatch,
-    bytes32[] calldata _proof,
-    UpgradeProposal calldata _proposal
-  ) external;
+  function startUpgrade(UpgradeProposal calldata _proposal) external;
 
   function extendLegalVeto(bytes32 _id) external;
 

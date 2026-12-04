@@ -42,22 +42,21 @@ contract DeployProtocolUpgradeHandler is Script {
         address zksyncOSChainTypeManagerAddr = vm.envAddress("ZKSYNC_OS_CHAIN_TYPE_MANAGER");
         address create2FactoryAddr = vm.envAddress("CREATE2_FACTORY");
         bytes32 salt = vm.envBytes32("CREATE2_SALT");
-        uint256 chainId = vm.envUint("ERA_CHAIN_ID");
+        address l1ProtocolGovernor = vm.envAddress("L1_PROTOCOL_GOVERNOR");
 
         ProtocolUpgradeHandler prev = ProtocolUpgradeHandler(payable(prevHandlerAddr));
 
         bytes memory bytecode = abi.encodePacked(
             type(ProtocolUpgradeHandler).creationCode,
             abi.encode(
-                prev.L2_PROTOCOL_GOVERNOR(),
+                l1ProtocolGovernor,
                 prev.CHAIN_TYPE_MANAGER(),
                 IChainTypeManager(zksyncOSChainTypeManagerAddr),
                 prev.BRIDGE_HUB(),
                 prev.L1_NULLIFIER(),
                 prev.L1_ASSET_ROUTER(),
                 prev.L1_NATIVE_TOKEN_VAULT(),
-                IChainAssetHandler(chainAssetHandlerAddr),
-                chainId  //ToDo after the next redeployment, update to prev.ERA_CHAIN_ID()
+                IChainAssetHandler(chainAssetHandlerAddr)
             )
         );
 

@@ -8,7 +8,6 @@ import {console2} from "forge-std/Test.sol";
 import {ProxyAdmin} from "@openzeppelin/contracts/proxy/transparent/ProxyAdmin.sol";
 import {ITransparentUpgradeableProxy} from "@openzeppelin/contracts/proxy/transparent/TransparentUpgradeableProxy.sol";
 
-import "../src/EmergencyUpgradeBoard.sol";
 import {ProtocolUpgradeHandler} from "../src/ProtocolUpgradeHandler.sol";
 import {TestnetProtocolUpgradeHandler} from "../src/TestnetProtocolUpgradeHandler.sol";
 import {
@@ -16,56 +15,56 @@ import {
     IProtocolUpgradeHandlerRoles
 } from "../src/ProtocolUpgradeHandlerStateCheck.sol";
 import {IProtocolUpgradeHandler} from "../src/interfaces/IProtocolUpgradeHandler.sol";
-import {IChainTypeManager} from "../src/interfaces/IChainTypeManager.sol";
 
-/// @dev The state of the ProtocolUpgradeHandler the removal is built against, read from the proxy.
-struct RemoveGuardiansHandlerState {
+/// @dev Getters of the ProtocolUpgradeHandler implementation that starts upgrades from L2 messages.
+interface ILegacyProtocolUpgradeHandler {
+    function L2_PROTOCOL_GOVERNOR() external view returns (address);
+
+    function ERA_CHAIN_ID() external view returns (uint256);
+}
+
+/// @dev The state of the ProtocolUpgradeHandler the switch is built against, read from the proxy.
+struct SwitchToL1GovernanceHandlerState {
     address proxyAdmin;
     /// @dev The new implementation copies its constructor arguments (immutables) from it.
     address implementation;
+    /// @dev The L2 Protocol Timelock whose L2 -> L1 messages the current implementation accepts.
+    address l2ProtocolGovernor;
     /// @dev The generated proposal reverts unless the handler still holds these roles.
     address securityCouncil;
     address emergencyUpgradeBoard;
-    /// @dev The ZK Foundation Safe registered in the current EmergencyUpgradeBoard.
-    address zkFoundationSafe;
 }
 
-struct RemoveGuardiansDeployedContracts {
+struct SwitchToL1GovernanceDeployedContracts {
     address protocolUpgradeHandlerImpl;
-    address emergencyUpgradeBoard;
     address stateCheck;
 }
 
-/// @title RemoveGuardians
-/// @notice Base script for removing the Guardians from the L1 side of ZKsync governance:
+/// @title SwitchToL1Governance
+/// @notice Base script for moving the start of protocol upgrades from the L2 protocol governance (an L2 -> L1 message
+/// of the L2 Protocol Timelock, proven in `startUpgrade`) to the L1 protocol governance (a call of the L1 Protocol
+/// Governor, the L1 Protocol Timelock):
 /// 1. Deploys (via CREATE2)
-///    - the new ProtocolUpgradeHandler implementation, where the role previously held by the
-///      Guardians (legal veto extension + upgrade approval) belongs to the ZK Foundation,
-///    - the new two-party EmergencyUpgradeBoard (Security Council + ZK Foundation), replacing
-///      the three-party board that also requires Guardians signatures,
-///    - the ProtocolUpgradeHandlerStateCheck helper.
+///    - the new ProtocolUpgradeHandler implementation, whose `startUpgrade` only accepts calls of the L1 Protocol
+///      Governor. Every other immutable is copied from the current implementation,
+///    - the ProtocolUpgradeHandlerStateCheck helper (already deployed on mainnet with the default salt).
 /// 2. Generates the Call[] for the ProtocolUpgradeHandler that
-///    - checks that the handler roles are the expected (post-v31) ones,
-///    - upgrades the ProtocolUpgradeHandler proxy to the new implementation,
-///    - hands the ZK Foundation role to the ZK Foundation Safe of the current board,
-///    - switches to the new EmergencyUpgradeBoard.
+///    - checks that the handler roles are the ones the proposal was built against,
+///    - upgrades the ProtocolUpgradeHandler proxy to the new implementation.
 ///
-/// The only input is the ProtocolUpgradeHandler proxy: the proxy admin, the implementation
-/// whose immutables are copied, the roles and the ZK Foundation Safe are all read from it. The
-/// script must therefore run once v31 is executed, and refuses to run before.
+/// Nothing else changes: the roles, the upgrade state machine and the upgrades already started stay as they are.
 ///
-/// The generated Call[] must be executed by the ProtocolUpgradeHandler itself, i.e. it is
-/// meant to be included in a protocol upgrade proposal (ZIP). The leading state check makes
-/// the proposal revert unless the handler still holds the roles it was built against. This
-/// also keeps the ordering when the proposal is built on a fork that replays v31: v31
-/// re-initializes the handler, so executing the removal first would let v31 bring the
-/// Guardians back.
+/// The generated Call[] must be executed by the ProtocolUpgradeHandler itself. It is the last protocol upgrade
+/// proposal (ZIP) that goes through the L2 protocol governance: the L2 Protocol Timelock sends it to L1 with the
+/// L1Messenger and the current implementation starts it from the L2 -> L1 message.
 ///
+/// Inputs:
+///   L1_PROTOCOL_GOVERNOR - the L1 Protocol Timelock, the only address that can start an upgrade after the switch
 /// Optional env vars:
 ///   CREATE2_FACTORY    - CREATE2 deployer, defaults to the deterministic deployment proxy
 ///   CREATE2_SALT       - CREATE2 salt, defaults to zero
 ///   DEPLOY_OUTPUT_TOML - path to write the deployed addresses and the encoded Call[] to
-contract RemoveGuardians is Script {
+contract SwitchToL1Governance is Script {
     address internal constant DETERMINISTIC_DEPLOYMENT_PROXY = 0x4e59b44847b379578588920cA78FbF26c0B4956C;
 
     /// @dev L1Messenger system contract on Era, used by the ZIP to send the proposal to L1.
@@ -77,10 +76,10 @@ contract RemoveGuardians is Script {
     /// @dev EIP-1967 implementation slot, `bytes32(uint256(keccak256("eip1967.proxy.implementation")) - 1)`.
     bytes32 internal constant IMPLEMENTATION_SLOT = 0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc;
 
-    RemoveGuardiansDeployedContracts internal deployedAddresses;
+    SwitchToL1GovernanceDeployedContracts internal deployedAddresses;
     IProtocolUpgradeHandler.Call[] internal generatedCalls;
 
-    function getDeployedAddresses() public view returns (RemoveGuardiansDeployedContracts memory) {
+    function getDeployedAddresses() public view returns (SwitchToL1GovernanceDeployedContracts memory) {
         return deployedAddresses;
     }
 
@@ -90,49 +89,40 @@ contract RemoveGuardians is Script {
 
     /// @notice Main function.
     /// @param _protocolUpgradeHandler The ProtocolUpgradeHandler proxy.
-    /// @param _useTestnetHandler Whether to deploy the TestnetProtocolUpgradeHandler (zero legal
-    /// veto / delay periods).
-    function runRemoveGuardians(address _protocolUpgradeHandler, bool _useTestnetHandler) internal {
-        RemoveGuardiansHandlerState memory state = _readHandlerState(_protocolUpgradeHandler);
+    /// @param _useTestnetHandler Whether to deploy the TestnetProtocolUpgradeHandler (zero legal veto / delay periods).
+    function runSwitchToL1Governance(address _protocolUpgradeHandler, bool _useTestnetHandler) internal {
+        address l1ProtocolGovernor = _l1ProtocolGovernor();
+        require(l1ProtocolGovernor.code.length != 0, "L1 Protocol Governor must be a contract");
 
-        console2.log("=== Current System State (post-v31) ===");
+        SwitchToL1GovernanceHandlerState memory state = _readHandlerState(_protocolUpgradeHandler);
+
+        console2.log("=== Current System State ===");
         console2.log("ProtocolUpgradeHandler:", _protocolUpgradeHandler);
         console2.log("ProtocolUpgradeHandler ProxyAdmin:", state.proxyAdmin);
         console2.log("ProtocolUpgradeHandler implementation:", state.implementation);
+        console2.log("L2 Protocol Governor (stops starting upgrades):", state.l2ProtocolGovernor);
         console2.log("SecurityCouncil:", state.securityCouncil);
         console2.log("EmergencyUpgradeBoard:", state.emergencyUpgradeBoard);
         console2.log("");
-        console2.log("New ZK Foundation role holder:", state.zkFoundationSafe);
+        console2.log("L1 Protocol Governor (starts upgrades):", l1ProtocolGovernor);
 
         bytes32 salt = vm.envOr("CREATE2_SALT", bytes32(0));
 
-        address newImplementation =
-            deployViaCreate2(_implementationCreationCode(state.implementation, _useTestnetHandler), salt);
-        address newEmergencyUpgradeBoard = deployViaCreate2(
-            abi.encodePacked(
-                type(EmergencyUpgradeBoard).creationCode,
-                abi.encode(
-                    IProtocolUpgradeHandler(_protocolUpgradeHandler), state.securityCouncil, state.zkFoundationSafe
-                )
-            ),
-            salt
+        address newImplementation = deployViaCreate2(
+            _implementationCreationCode(state.implementation, l1ProtocolGovernor, _useTestnetHandler), salt
         );
         address stateCheck = deployViaCreate2(type(ProtocolUpgradeHandlerStateCheck).creationCode, salt);
 
-        deployedAddresses = RemoveGuardiansDeployedContracts({
-            protocolUpgradeHandlerImpl: newImplementation,
-            emergencyUpgradeBoard: newEmergencyUpgradeBoard,
-            stateCheck: stateCheck
-        });
+        deployedAddresses =
+            SwitchToL1GovernanceDeployedContracts({protocolUpgradeHandlerImpl: newImplementation, stateCheck: stateCheck});
 
         console2.log("");
         console2.log("=== Deployed Contracts ===");
         console2.log("New ProtocolUpgradeHandler implementation:", newImplementation);
-        console2.log("New EmergencyUpgradeBoard (2/2):", newEmergencyUpgradeBoard);
         console2.log("ProtocolUpgradeHandlerStateCheck:", stateCheck);
 
         // Generate the Call[] that the ProtocolUpgradeHandler must execute
-        IProtocolUpgradeHandler.Call[] memory calls = new IProtocolUpgradeHandler.Call[](4);
+        IProtocolUpgradeHandler.Call[] memory calls = new IProtocolUpgradeHandler.Call[](2);
 
         calls[0] = IProtocolUpgradeHandler.Call({
             target: stateCheck,
@@ -147,8 +137,8 @@ contract RemoveGuardians is Script {
             )
         });
 
-        // No re-initialization: the proxy is already initialized (by v31) at the version of
-        // `initialize`, the roles are rotated by the self-calls below.
+        // No re-initialization: the proxy is already initialized at the version of `initialize` and the switch
+        // keeps every role.
         calls[1] = IProtocolUpgradeHandler.Call({
             target: state.proxyAdmin,
             value: 0,
@@ -158,18 +148,6 @@ contract RemoveGuardians is Script {
             )
         });
 
-        calls[2] = IProtocolUpgradeHandler.Call({
-            target: _protocolUpgradeHandler,
-            value: 0,
-            data: abi.encodeCall(ProtocolUpgradeHandler.updateZkFoundation, (state.zkFoundationSafe))
-        });
-
-        calls[3] = IProtocolUpgradeHandler.Call({
-            target: _protocolUpgradeHandler,
-            value: 0,
-            data: abi.encodeCall(ProtocolUpgradeHandler.updateEmergencyUpgradeBoard, (newEmergencyUpgradeBoard))
-        });
-
         delete generatedCalls;
         for (uint256 i = 0; i < calls.length; i++) {
             generatedCalls.push(calls[i]);
@@ -177,9 +155,8 @@ contract RemoveGuardians is Script {
 
         bytes memory encodedCalls = abi.encode(calls);
 
-        // The ZIP on the ZkProtocolGovernor sends the proposal to L1 via the L1Messenger, which
-        // the ProtocolUpgradeHandler then reads in `startUpgrade`. Same shape as v31: anyone can
-        // execute it (no executor) and the salt is zero.
+        // The ZIP sends the proposal to L1 via the L1Messenger, which the current ProtocolUpgradeHandler then reads in
+        // `startUpgrade`. Same shape as the previous ZIPs: anyone can execute it (no executor) and the salt is zero.
         IProtocolUpgradeHandler.UpgradeProposal memory proposal =
             IProtocolUpgradeHandler.UpgradeProposal({calls: calls, executor: address(0), salt: bytes32(0)});
         bytes memory l2Calldata = abi.encodeWithSignature("sendToL1(bytes)", abi.encode(proposal));
@@ -187,15 +164,13 @@ contract RemoveGuardians is Script {
 
         console2.log("");
         console2.log("=== Upgrade Calls for ProtocolUpgradeHandler ===");
-        console2.log("Call[0]: checkRoles (post-v31 state) ->", stateCheck);
+        console2.log("Call[0]: checkRoles ->", stateCheck);
         console2.log("Call[1]: ProxyAdmin.upgradeAndCall ->", newImplementation);
-        console2.log("Call[2]: updateZkFoundation ->", state.zkFoundationSafe);
-        console2.log("Call[3]: updateEmergencyUpgradeBoard ->", newEmergencyUpgradeBoard);
         console2.log("");
         console2.log("abi.encode(Call[]):");
         console2.logBytes(encodedCalls);
         console2.log("");
-        console2.log("=== ZIP (ZkProtocolGovernor proposal action) ===");
+        console2.log("=== ZIP (L2 Protocol Timelock action) ===");
         console2.log("target:", L1_MESSENGER);
         console2.log("value: 0");
         console2.log("calldata:");
@@ -203,28 +178,32 @@ contract RemoveGuardians is Script {
         console2.log("Upgrade id (ProtocolUpgradeHandler):");
         console2.logBytes32(upgradeId);
 
-        _writeOutput(newImplementation, newEmergencyUpgradeBoard, stateCheck, encodedCalls, l2Calldata, upgradeId);
+        _writeOutput(newImplementation, stateCheck, l1ProtocolGovernor, encodedCalls, l2Calldata, upgradeId);
     }
 
-    /// @dev Reads the state the removal is built against from the proxy and cross-checks it.
+    /// @dev The L1 Protocol Governor of the new implementation.
+    function _l1ProtocolGovernor() internal view virtual returns (address) {
+        return vm.envAddress("L1_PROTOCOL_GOVERNOR");
+    }
+
+    /// @dev Reads the state the switch is built against from the proxy and cross-checks it.
     function _readHandlerState(address _protocolUpgradeHandler)
         internal
         view
-        returns (RemoveGuardiansHandlerState memory state)
+        returns (SwitchToL1GovernanceHandlerState memory state)
     {
         ProtocolUpgradeHandler handler = ProtocolUpgradeHandler(payable(_protocolUpgradeHandler));
-        // The guardians removal implementation exposes `zkFoundation()` in place of `guardians()`.
-        try handler.zkFoundation() returns (address) {
-            revert("Guardians are already removed");
-        } catch {}
+        // The Guardians removal implementation exposes `zkFoundation()` in place of `guardians()`.
+        try handler.zkFoundation() returns (address) {}
+        catch {
+            revert("The Guardians must be removed from the handler first");
+        }
 
         state.implementation = address(uint160(uint256(vm.load(_protocolUpgradeHandler, IMPLEMENTATION_SLOT))));
-        // Getter introduced by v31: the immutables of an older implementation can't be copied.
-        try ProtocolUpgradeHandler(payable(state.implementation)).ZKSYNC_OS_CHAIN_TYPE_MANAGER() returns (
-            IChainTypeManager
-        ) {} catch {
-            revert("The handler must run the v31 implementation");
-        }
+        try ProtocolUpgradeHandler(payable(state.implementation)).L1_PROTOCOL_GOVERNOR() returns (address) {
+            revert("The handler already starts upgrades from L1");
+        } catch {}
+        state.l2ProtocolGovernor = ILegacyProtocolUpgradeHandler(state.implementation).L2_PROTOCOL_GOVERNOR();
 
         state.proxyAdmin = address(uint160(uint256(vm.load(_protocolUpgradeHandler, PROXY_ADMIN_SLOT))));
         require(
@@ -233,35 +212,25 @@ contract RemoveGuardians is Script {
 
         state.securityCouncil = handler.securityCouncil();
         state.emergencyUpgradeBoard = handler.emergencyUpgradeBoard();
-        EmergencyUpgradeBoard board = EmergencyUpgradeBoard(state.emergencyUpgradeBoard);
-        require(
-            address(board.PROTOCOL_UPGRADE_HANDLER()) == _protocolUpgradeHandler,
-            "Current board is wired to a different handler"
-        );
-        require(
-            board.SECURITY_COUNCIL() == state.securityCouncil, "Current board is wired to a different Security Council"
-        );
-        state.zkFoundationSafe = board.ZK_FOUNDATION_SAFE();
-        require(state.zkFoundationSafe.code.length != 0, "ZK Foundation Safe must be a contract (multisig)");
     }
 
-    /// @dev The new implementation keeps every immutable of the current one.
-    function _implementationCreationCode(address _currentImplementation, bool _useTestnetHandler)
-        internal
-        view
-        returns (bytes memory)
-    {
+    /// @dev The new implementation keeps every immutable of the current one, except the L2 Protocol Governor and the
+    /// Era chain ID: both were only needed to prove the L2 -> L1 message.
+    function _implementationCreationCode(
+        address _currentImplementation,
+        address _l1ProtocolGovernor,
+        bool _useTestnetHandler
+    ) internal view returns (bytes memory) {
         ProtocolUpgradeHandler currentImplementation = ProtocolUpgradeHandler(payable(_currentImplementation));
         bytes memory constructorArgs = abi.encode(
-            currentImplementation.L2_PROTOCOL_GOVERNOR(),
+            _l1ProtocolGovernor,
             currentImplementation.ERA_CHAIN_TYPE_MANAGER(),
             currentImplementation.ZKSYNC_OS_CHAIN_TYPE_MANAGER(),
             currentImplementation.BRIDGE_HUB(),
             currentImplementation.L1_NULLIFIER(),
             currentImplementation.L1_ASSET_ROUTER(),
             currentImplementation.L1_NATIVE_TOKEN_VAULT(),
-            currentImplementation.CHAIN_ASSET_HANDLER(),
-            currentImplementation.ERA_CHAIN_ID()
+            currentImplementation.CHAIN_ASSET_HANDLER()
         );
         bytes memory creationCode = _useTestnetHandler
             ? type(TestnetProtocolUpgradeHandler).creationCode
@@ -299,8 +268,8 @@ contract RemoveGuardians is Script {
 
     function _writeOutput(
         address _newImplementation,
-        address _newEmergencyUpgradeBoard,
         address _stateCheck,
+        address _l1ProtocolGovernor,
         bytes memory _encodedCalls,
         bytes memory _l2Calldata,
         bytes32 _upgradeId
@@ -310,8 +279,8 @@ contract RemoveGuardians is Script {
             return;
         }
         vm.serializeAddress("deploy", "new_puh_impl", _newImplementation);
-        vm.serializeAddress("deploy", "new_emergency_upgrade_board", _newEmergencyUpgradeBoard);
         vm.serializeAddress("deploy", "state_check", _stateCheck);
+        vm.serializeAddress("deploy", "l1_protocol_governor", _l1ProtocolGovernor);
         vm.serializeBytes("deploy", "governance_calls", _encodedCalls);
         vm.serializeAddress("deploy", "zip_target", L1_MESSENGER);
         vm.serializeBytes("deploy", "zip_calldata", _l2Calldata);

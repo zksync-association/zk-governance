@@ -38,12 +38,11 @@ contract MainnetRedeployForkTest is Test {
     Vm.Wallet memory deployerWallet = vm.createWallet("deployerWalelt");
 
     vm.setEnv("PRIVATE_KEY", vm.toString(deployerWallet.privateKey));
-    vm.setEnv("L2_PROTOCOL_GOVERNOR", vm.toString(address(uint160(1))));
+    vm.setEnv("L1_PROTOCOL_GOVERNOR", vm.toString(address(uint160(1))));
     vm.setEnv("ZKSYNC_OS_CHAIN_TYPE_MANAGER", vm.toString(address(uint160(2))));
     // The rest of the inputs `scripts/README.md` lists for MainnetRedeploy.
     vm.setEnv("CREATE3_FACTORY", "0x9fBB3DF7C40Da2e5A0dE984fFE2CCB7C47cd0ABf");
     vm.setEnv("PUH_PROXY_MAINNET", "0xE30Dca3047B37dc7d88849dE4A4Dc07937ad5Ab3");
-    vm.setEnv("ERA_CHAIN_ID", "324");
 
     MainnetRedeploy script = new MainnetRedeploy();
     script.run();

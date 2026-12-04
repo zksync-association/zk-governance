@@ -37,7 +37,6 @@ contract Redeploy is Script {
     struct CurrentSystemParams {
         address[] securityCouncilMembers;
         address zkFoundationSafe;
-        uint256 eraChainId;
         address stateTransitionManager;
         address zksyncOSChainTypeManager;
         address bridgehub;
@@ -77,7 +76,6 @@ contract Redeploy is Script {
         address securityCouncil = _currentProtocolUpgradeHandler.securityCouncil();
         EmergencyUpgradeBoard emergencyUpgradeBoard = EmergencyUpgradeBoard(_currentProtocolUpgradeHandler.emergencyUpgradeBoard());
 
-        uint256 eraChainId = vm.envUint("ERA_CHAIN_ID");//TODO after the next redeployment, update to _currentProtocolUpgradeHandler.ERA_CHAIN_ID();
         address stateTransitionManager = address(_currentProtocolUpgradeHandler.CHAIN_TYPE_MANAGER());
         address zksyncOSChainTypeManager = vm.envAddress("ZKSYNC_OS_CHAIN_TYPE_MANAGER");//TODO after the next redeployment, update to _currentProtocolUpgradeHandler.ZKSYNC_OS_CHAIN_TYPE_MANAGER();
         address bridgehub = address(_currentProtocolUpgradeHandler.BRIDGE_HUB());
@@ -93,7 +91,6 @@ contract Redeploy is Script {
         return CurrentSystemParams({
             securityCouncilMembers: readMembers(securityCouncil),
             zkFoundationSafe: emergencyUpgradeBoard.ZK_FOUNDATION_SAFE(),
-            eraChainId: eraChainId,
             stateTransitionManager: stateTransitionManager,
             zksyncOSChainTypeManager: zksyncOSChainTypeManager,
             bridgehub: bridgehub,
@@ -118,20 +115,19 @@ contract Redeploy is Script {
 
         DeployedContracts memory addresses = predictAddresses(deployerWallet.addr);
 
-        address l2ProtocolGovernor = vm.envAddress("L2_PROTOCOL_GOVERNOR");
+        address l1ProtocolGovernor = vm.envAddress("L1_PROTOCOL_GOVERNOR");
 
         // Firstly, we deploy the implementation
         {
             bytes memory protocolUpgradeHandlerConstructorArgs = abi.encode(
-                l2ProtocolGovernor, 
+                l1ProtocolGovernor,
                 info.stateTransitionManager,
                 info.zksyncOSChainTypeManager,
                 info.bridgehub, 
                 info.l1Nullifier,
                 info.sharedBridge,
                 info.l1NativeTokenVault,
-                info.chainAssetHandler,
-                info.eraChainId
+                info.chainAssetHandler
             );
             bytes memory protocolUpgradeHandlerBytecode;
             if (_useTestnetUpgradeHandler) {

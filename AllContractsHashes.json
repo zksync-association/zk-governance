@@ -41,10 +41,10 @@
   },
   {
     "contractName": "l1-contracts/EmergencyUpgradeBoard",
-    "evmBytecodeHash": "0xf55e2b7ec12de739adb64665ee621ba94224955b11f1283f79e1e912cb4e08d4",
+    "evmBytecodeHash": "0x8bb27bc72379af721704e772aa18f4c5b7afda02b5d0c295bdc88de305e863f3",
     "evmBytecodePath": "/l1-contracts/out/EmergencyUpgradeBoard.sol/EmergencyUpgradeBoard.json",
-    "evmDeployedBytecodeHash": "0xe31770e5de5663679fea0d2c9408f01b4dae31c84a3509e117e4636453bd25e3",
-    "evmDeployedBytecodeBlakeHash": "0xff8cb3c7cc85ff65b195c06edd2552b47db035dbf1e244ef9957db836aba539b",
+    "evmDeployedBytecodeHash": "0xa1a654150f4731cdeee7cbf00e3945f0e5798315450e36338f95e99a368570de",
+    "evmDeployedBytecodeBlakeHash": "0xfcc49daa1f330a487afea2bd99168a4c030f96a01d110cea3227e70e23c33f06",
     "evmDeployedBytecodeLength": 4417,
     "zkBytecodeHash": null,
     "zkBytecodePath": null
@@ -91,11 +91,11 @@
   },
   {
     "contractName": "l1-contracts/ProtocolUpgradeHandler",
-    "evmBytecodeHash": "0x5acbce7bd33ba6728a7ea779e315329c272a3232b786b74ce101cddf98858ade",
+    "evmBytecodeHash": "0xe959a4518ed8fc0a897ad536db9ff57088a92b60f3824162c03bb0192a6dcef0",
     "evmBytecodePath": "/l1-contracts/out/ProtocolUpgradeHandler.sol/ProtocolUpgradeHandler.json",
-    "evmDeployedBytecodeHash": "0x03dff7d1affcf334ea761f22e7bd9193b19c9a209f46b04eceb2c82b7278bc1c",
-    "evmDeployedBytecodeBlakeHash": "0xce761ffcacd3f58ed8b80292445eb09d77092a43a059c023b68409bb114cfd32",
-    "evmDeployedBytecodeLength": 15911,
+    "evmDeployedBytecodeHash": "0xcc47552d03e6c5755ec76f7b7a4e0f4b344ad53077e576634728d209127c913e",
+    "evmDeployedBytecodeBlakeHash": "0xd3b381bcf141fd746c597b76fc5e08e9a6146d1a2f04d93d9a19cdb566ba9977",
+    "evmDeployedBytecodeLength": 15042,
     "zkBytecodeHash": null,
     "zkBytecodePath": null
   },
@@ -121,10 +121,10 @@
   },
   {
     "contractName": "l1-contracts/SecurityCouncil",
-    "evmBytecodeHash": "0x740478d814cfdd8b64511cc3e7e25affab95f0c49e9ec95a142958efb2a9eebe",
+    "evmBytecodeHash": "0x0ad055433cede998925e1e1415e92ba13db92aea33a50c222725c5325a107ea9",
     "evmBytecodePath": "/l1-contracts/out/SecurityCouncil.sol/SecurityCouncil.json",
-    "evmDeployedBytecodeHash": "0xad61745da06a006ed67a779dd1f225cbe88820ffaefcb2f587623ecd20fb6a8d",
-    "evmDeployedBytecodeBlakeHash": "0x019c11825f2a40ea141097777e9ab792498cb6992b9eb54984ca251ae12380fa",
+    "evmDeployedBytecodeHash": "0x8e9a903bedf7daf776cabd6991b72c4cac60e23f8a04ea17522a899f719e9720",
+    "evmDeployedBytecodeBlakeHash": "0x6a19c73dbbabef2adead260d4097852b63a582755ff868e843ef7305c00a23b6",
     "evmDeployedBytecodeLength": 7017,
     "zkBytecodeHash": null,
     "zkBytecodePath": null
@@ -191,11 +191,21 @@
   },
   {
     "contractName": "l1-contracts/TestnetProtocolUpgradeHandler",
-    "evmBytecodeHash": "0x9a5a2f5e95ade2b555522a0e2eeb849c03de0b7f2502f59b4ce4e5e77c249404",
+    "evmBytecodeHash": "0x217c3fa6f9ce5d3f6a5717da9f72d079f4d2c1195485640ce4aba6d0e570f12c",
     "evmBytecodePath": "/l1-contracts/out/TestnetProtocolUpgradeHandler.sol/TestnetProtocolUpgradeHandler.json",
-    "evmDeployedBytecodeHash": "0x9eb4edfe0fe25f4fc454e29afa91bd4ce6a2d8115c9d58de759bc17e75394825",
-    "evmDeployedBytecodeBlakeHash": "0x5e53860cd1922b4bd8e1732114897c6e61bcd7122c7d61d09ecbcb887e8e2643",
-    "evmDeployedBytecodeLength": 15902,
+    "evmDeployedBytecodeHash": "0xe9000d3ccc3ebcd293df74e81d8bc9b52d289b3e1c0fba9205ceeba92aa68c7d",
+    "evmDeployedBytecodeBlakeHash": "0x7436615bdb9d9b32a0d4ff2126b1ac0154afc585772f7bff1dc35d092a28c68b",
+    "evmDeployedBytecodeLength": 15033,
+    "zkBytecodeHash": null,
+    "zkBytecodePath": null
+  },
+  {
+    "contractName": "l1-contracts/TimelockController",
+    "evmBytecodeHash": "0x7b2a89208821ffb6dfefc931fc5a7f4af82fa2ec260140adc5de208572b6e38b",
+    "evmBytecodePath": "/l1-contracts/out/TimelockController.sol/TimelockController.json",
+    "evmDeployedBytecodeHash": "0x4ccca8c45a3d0863b47cbc051269179d81c96d96f1edd5fa1523338246f08be1",
+    "evmDeployedBytecodeBlakeHash": "0xe8232618696ffe8af41de78b1e2331aa07f052fbd4a3496b360a524cbe7a6afe",
+    "evmDeployedBytecodeLength": 7866,
     "zkBytecodeHash": null,
     "zkBytecodePath": null
   },
